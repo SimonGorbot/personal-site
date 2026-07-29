@@ -38,7 +38,7 @@ We wanted a hand that was:
 
 The final prototype demonstrated five target grasp types: pinch, tripod, hook, cylindrical, and spherical. It used Actuonix PQ12 linear actuators to drive the fingers through linkage mechanisms, measured contact through force-sensitive resistors in the fingertips and palm, and communicated with a host computer through a ROS 2 interface.
 
-At the system level, BananaHand was able to hold representative everyday objects, sustain a textured cylindrical payload of about 5 lb, complete 100 full-power open-close cycles without visible or functional damage, and return live position, force, and current telemetry during operation.
+At the system level, BananaHand was able to hold representative everyday objects, sustain a textured cylindrical payload of about 5 lb, complete 100+ full-power open-close cycles without visible or functional damage, and return live position, force, and current telemetry during operation.
 
 <!-- markdownlint-disable MD034 -->
 {{< video
@@ -57,7 +57,7 @@ BananaHand is split into four major layers: mechanical design, electrical hardwa
 
 {{< expandable-h title="Mechanical" level="3" defaultOpen="false" >}}
 
-Mechanically, BananaHand uses a five-finger anthropomorphic layout. Each of the four fingers is driven by a compact linear actuator through a coupled linkage mechanism. The MCP joint is actively driven, while the PIP and DIP joints follow through the linkage geometry. This allowed the hand to get human-like finger curling from a relatively small number of actuators.
+Mechanically, BananaHand uses a five-finger anthropomorphic layout. Each of the four fingers is driven by a compact linear actuator through a coupled linkage mechanism. The MCP joint is actively driven, while the PIP and DIP joints follow through the linkage geometry. This allowed the hand to get human-like finger curling from a relatively small number of actuators. The linkage design is heavily inspired by the [research paper published by Uikyum Kim and Dawoon Jung on linkage-driven robotic hands](https://www.nature.com/articles/s41467-021-27261-0#author-information).
 
 {{< columns >}}
 ![Full hand CAD model](final_hand_design.png "CAD assembly screenshot.")
@@ -67,7 +67,7 @@ Mechanically, BananaHand uses a five-finger anthropomorphic layout. Each of the 
 
 The thumb uses a modified version of the same linkage idea, with a second actuator dedicated to opposition. That thumb opposition axis is what lets the hand move beyond simple wrap grasps and perform more useful interactions like pinch and tripod grasps.
 
-Most of the custom mechanical components are FDM 3D printed, with off-the-shelf fasteners, pins, bushings, washers, and actuators used where possible. Protective shells cover the palm, back of hand, and fingers, protecting the internal mechanisms while also creating more realistic contact surfaces for grasping.
+Most of the custom mechanical components are FDM 3D printed, with off-the-shelf fasteners, pins, bushings, washers, and actuators used where possible. Protective shells cover the palm, back of hand, and fingers, protecting the internal mechanisms while also creating more realistic and practical contact surfaces for grasping.
 
 {{< /expandable-h >}}
 
@@ -77,11 +77,11 @@ The electrical system is built around a custom main board mounted directly in th
 
 ![Simplified electrical block diagram.](simplified-elec-block-diagram.png "Simplified electrical block diagram.")
 
-The board takes a single 12 V input. The PQ12 actuators run from the 12 V rail, while an onboard buck converter generates 3.3 V for the microcontrollers and logic-level electronics. Resettable fuses provide basic protection during development and testing.
+The board takes a single 12 V input. The PQ12 actuators run from the 12 V rail, while an onboard buck converter generates 3.3 V for the microcontrollers and logic-level electronics.
 
 The final architecture uses two microcontrollers. An STM32G474 acts as the primary controller, handling host communication, motor control, position feedback, current feedback, and telemetry. An STM32C071 acts as a dedicated force-sensing front end, reading the fingertip and palm FSRs and streaming force data to the G4.
 
-The motor drive stage uses DRV8876 H-bridge drivers. Six channels are used for the current hand build, with eight motor-driver circuits present on the board. Each actuator gets PWM drive signals, analog position feedback from the PQ12’s built-in potentiometer, and current-sense feedback from the motor driver. The board also exposes UART, CAN, and half-duplex RS485 so the hand is not locked into a single integration path.
+The motor drive stage uses DRV8876 H-bridge drivers. Six drivers are used for the current hand build, with eight motor-driver circuits present on the board. Each actuator gets PWM drive signals, analog position feedback from the PQ12’s built-in potentiometer, and current-sense feedback from the motor driver. The board also exposes UART, CAN, and half-duplex RS485 so the hand is not locked into a single integration path.
 
 {{< /expandable-h >}}
 
@@ -117,15 +117,168 @@ My main ownership areas were the electrical subsystem and embedded firmware. I w
 
 That meant the electrical design could not be done in isolation. The PCB had to match the actuator choices from the mechanical team, fit into the palm packaging, expose the right signals for firmware, provide enough observability for tuning and debugging, and remain simple enough to one-shot design and bring up within 2-months.
 
-I also wrote a significant portion of the firmware, especially the low-level embedded infrastructure needed to drive the actuators from Rust. For me, the most technically interesting part of that work was building a custom HAL layer for the STM32G474 HRTIM peripheral so it could be used cleanly from the Embassy-based firmware stack.
+I also wrote a significant portion of the firmware, especially the low-level embedded infrastructure needed to drive the actuators. For me, the most technically interesting part of that work was building a custom HAL layer for the STM32G474 HRTIM peripheral so it could be used cleanly from the Embassy-based firmware stack.
 
 ![bananaHand with palm cover removed.](hand-teardown.jpg "bananaHand with palm cover removed.")
 
+### Firmware
+
+The firmware had to turn the electrical system into an actual controllable robotic hand. At a high level, that meant coordinating host commands, actuator position feedback, motor-current readings, force-sensor data from the second MCU, control-loop outputs, and telemetry back to the PC. This combination of concurrent sensing, communication, and control made the overall firmware architecture as important as the individual peripheral drivers.
+
+I chose to write the firmware in Rust using Embassy because its async execution model fit the structure of the system. The hand needed to receive commands, sample sensors, process force data, run control loops, and transmit telemetry as largely independent activities. A conventional RTOS could handle the same workload using blocked threads, but I would have needed to configure per-thread stacks and priorities alongside the usual synchronization and shared-state ownership. Embassy instead represents each async task as a compiler-generated state machine that stores the state required across suspension points. Tasks are statically allocated without requiring a heap and are repolled when an interrupt, timer, channel, or other event marks them ready, which maps naturally to firmware that spends much of its time waiting for UART data, DMA transfers, timers, or peripheral interrupts. Embassy is cooperative by default, so long-running synchronous work can delay other tasks on the same executor, but the model suited this system because its most timing-sensitive workload was a 200 Hz control loop and most communication and sensing operations were event driven. The [Tweede Golf comparison of Embassy and Rust with FreeRTOS and C](https://tweedegolf.nl/en/blog/65/async-rust-vs-rtos-showdown/) provides a useful introduction for readers interested in exploring the tradeoffs between async embedded Rust and a conventional RTOS in more detail.
+
+Rust also helped by moving several common firmware errors into the compiler. Ownership, borrowing, lifetimes, mutability rules, and type checking made shared-state relationships explicit and prevented many memory-safety, aliasing, and data-race errors in safe code. Compilation did not guarantee correct hardware configuration, timing, protocol handling, or control behaviour, but once the ownership and type relationships were valid, most remaining issues came from incorrect assumptions about the hardware rather than accidental memory or state-management mistakes.
+
+The main disadvantage was the relative maturity of the embedded Rust ecosystem. At the time I wrote the firmware, Embassy did not provide a high-level STM32G474 HRTIM driver suitable for the hand’s multi-channel PWM architecture. The peripheral was exactly what I wanted for generating many PWM channels, but the abstraction I needed did not exist yet.
+
+So I wrote it.
+
+#### The custom HRTIM HAL
+
+The hand uses DRV8876 H-bridge motor drivers, and each driver needs two PWM control inputs. With eight actuators to control, that meant a lot of PWM outputs. The STM32G474 has a High Resolution Timer peripheral that is well suited to this kind of motor-control workload. It provides multiple subtimers, each with PWM-capable outputs, and it is intended for applications like motor control and power conversion.
+
+The hard part was that HRTIM is not shaped like a basic timer channel. A usable output depends on several pieces lining up: the global HRTIM clock enable, the master enable bit, each subtimer’s counter enable, prescaler and period registers, output set/reset events, compare registers, output-enable bits, and the GPIO alternate-function mapping for the selected pins. I only needed a narrow subset of that complexity: continuous PWM outputs with a fixed period and duty-cycle updates through compare registers.
+
+I wrote a small `no_std` HAL crate around that subset. The main abstraction is `HrtimCore`, which is parameterized over the six HRTIM subtimers. A newly created core starts with every subtimer represented as `NoTimer`. Builder methods such as `add_tim_a_ch1_ch2()` consume the core and return a new core type where subtimer A has been replaced by a concrete `SubTimerAConfig<Ch1, Ch2>`. In other words, the configured state of the peripheral is carried in the Rust type itself.
+
+The same pattern is used one level lower for channels. A subtimer configuration starts with `NoChannel` markers, and adding a pin changes the channel type from absent to present. The pin arguments are constrained by Embassy’s HRTIM pin traits, such as `ChannelAPin<HRTIM1>` or `ChannelAComplementaryPin<HRTIM1>`, so the compiler rejects pins that cannot physically serve as that HRTIM output. That prevents an entire class of board-map mistakes from becoming runtime debugging problems.
+
+Activation is also explicit. Calling `split_active()` consumes the configured `HrtimCore`, performs the hardware setup for each configured subtimer, and returns active PWM handles. Unconfigured subtimers become `NoTimerActive`, not fake PWM objects. Configured subtimers become concrete handle types like `SubtimerAPwm<Ch1, Ch2>`, and channel methods such as `ch1_en()` or `ch1_set_dc_percent()` only exist when the corresponding channel type satisfies the right HRTIM pin trait. If a channel was never configured, there is no method available to drive it.
+
+That structure made misuse nearly impossible in the rest of the firmware. The application code does not pass around raw subtimer letters, channel numbers, GPIO ports, alternate-function values, or compare-register indices. It receives typed PWM handles that only expose the operations valid for the configured hardware ([see my post on type-states in embedded applications for more details](https://simongorbet.com/projects/lis3dh_driver/)).
+
+The duty-cycle path is deliberately simple. Each active subtimer handle stores its period and prescaler, and duty updates write compare values derived from a 0-100 percent command. The HAL accounts for the output mode it configured: the output is set on the period event and reset on the compare event, so 0 percent and 100 percent need explicit handling rather than falling out of the linear calculation by accident.
+
+This was one of my favorite parts of the project because the abstraction boundary was so concrete. HRTIM is powerful but easy to misconfigure if every call site has to remember the register model. The HAL turns the parts I cared about into a type-checked construction process: choose valid pins, build configured subtimers, activate them once, and then use only the PWM handles that actually exist.
+
+<!-- markdownlint-disable -->
+{{< codetabs default="With HAL" >}}
+{{< codetab title="With HAL" lang="rust" >}}
+let prescaler = HrtimPrescaler::DIV32;
+let period = period_reg_val(
+    clocks(&p.RCC),
+    APBPrescaler::DIV1,
+    prescaler,
+    Hertz(20_000),
+)?;
+
+let (tim_a, _, _, _, _, _) = HrtimCore::new()
+    .add_tim_a_ch1_ch2(p.PA8, p.PA9, period, prescaler)
+    .split_active()?;
+
+tim_a.ch1_en();
+tim_a.ch2_en();
+
+tim_a.ch1_set_dc_percent(50);
+tim_a.ch2_set_dc_percent(75);
+{{< /codetab >}}
+
+{{< codetab title="Without HAL" lang="rust" >}}
+// PAC-style setup for HRTIM1 Timer A, channels 1 and 2.
+// Illustrative: this is the kind of register choreography the HAL avoids.
+
+let period: u16 = period_reg_val(...)?;
+
+// Enable HRTIM1 and GPIOA.
+pac::RCC.apb2enr().modify(|w| w.set_hrtim1en(true));
+pac::RCC.ahb2enr().modify(|w| w.set_gpioaen(true));
+
+// Put PA8 / PA9 into alternate-function mode for HRTIM.
+pac::GPIOA.moder().modify(|w| {
+    w.set_moder(8, pac::gpio::vals::Moder::ALTERNATE);
+    w.set_moder(9, pac::gpio::vals::Moder::ALTERNATE);
+});
+
+pac::GPIOA.ospeedr().modify(|w| {
+    w.set_ospeedr(8, pac::gpio::vals::Ospeedr::VERY_HIGH_SPEED);
+    w.set_ospeedr(9, pac::gpio::vals::Ospeedr::VERY_HIGH_SPEED);
+});
+
+// Set the correct AF number for HRTIM on these pins.
+pac::GPIOA.afr(1).modify(|w| {
+    w.set_afr(0, hrtim_af_for_pa8);
+    w.set_afr(1, hrtim_af_for_pa9);
+});
+
+// Enable the HRTIM master.
+pac::HRTIM1.mcr().modify(|w| w.set_mcen(true));
+
+// Configure Timer A.
+pac::HRTIM1.tim(0).cr().modify(|w| {
+    w.set_cont(true);
+    w.set_ckpsc(HrtimPrescaler::DIV32 as u8);
+});
+
+pac::HRTIM1.tim(0).per().modify(|w| w.set_per(period));
+
+// Channel 1: set on period, reset on compare 1.
+pac::HRTIM1.tim(0).setr(0).modify(|w| w.set_per(true));
+pac::HRTIM1.tim(0).rstr(0).modify(|w| w.set_cmp(0, true));
+
+// Channel 2: set on period, reset on compare 2.
+pac::HRTIM1.tim(0).setr(1).modify(|w| w.set_per(true));
+pac::HRTIM1.tim(0).rstr(1).modify(|w| w.set_cmp(1, true));
+
+// Set duty cycles.
+pac::HRTIM1.tim(0).cmp(0).modify(|w| w.set_cmp(period / 2));       // 50%
+pac::HRTIM1.tim(0).cmp(1).modify(|w| w.set_cmp(period * 75 / 100)); // 75%
+
+// Enable Timer A counter and outputs.
+pac::HRTIM1.mcr().modify(|w| w.set_tcen(0, true));
+pac::HRTIM1.oenr().modify(|w| {
+    w.set_t1oen(0, true);
+    w.set_t2oen(0, true);
+});
+{{< /codetab >}}
+{{< /codetabs >}}
+<!-- markdownlint-enable -->
+<!-- markdownlint-disable MD013 -->
+
+Ironically, only a few months later, Embassy added proper HRTIM support. That is a little funny, but mostly it is a good sign. It shows how quickly the embedded Rust ecosystem is moving. During the project, writing that HAL was necessary. In a future revision, I would likely replace my custom implementation with the upstream Embassy support once I have the hardware back in hand and can test the migration properly.
+
+#### Tasks, control, and telemetry
+
+The final firmware uses two targets: one for the STM32G474 primary controller and one for the STM32C071 force-sensing controller. This matched the electrical architecture of the board.
+
+The C0 firmware is intentionally narrow. It samples the 10 force-sensitive resistor channels at 200 Hz, packs the 12-bit ADC readings into a compact packet, adds a checksum, and sends the result to the G4 over UART. I thought of it almost like a smart ADC. It does not need to know about grasp modes, host commands, motor outputs, or control loops. Its job is to turn a set of analog force sensors into a clean digital stream. At the start of the project we deliberately left the door open to more advanced force-signal processing, since there was potential to extract more useful information from these relatively cheap sensors. Having a dedicated MCU handle the sensing layer made it much easier to explore, iterate, and eventually deploy more complex processing without interfering with the main control firmware.
+
+The G4 firmware handles the rest of the hand. It receives commands from the host, receives force packets from the C0, samples actuator positions, samples motor currents, runs the control loop, updates the motor PWM outputs, and sends telemetry back to the PC.
+
+The G4 side is where Embassy’s task model helped the most. Host command reception, telemetry transmission, force-packet reception, position ADC sampling, and current ADC sampling can all be treated as separate tasks. Each task updates shared state with the latest value it is responsible for. The control loop then reads snapshots of that state and computes the next motor outputs.
+
+That structure made the firmware much easier to reason about. UART parsing does not block ADC sampling. Telemetry does not block command reception. The force reader can keep ingesting packets from the C0 without being tangled into the control loop. Each part of the system has a clear job, and the control loop only needs to care about the latest coherent view of commands and sensors.
+
+The main control loop runs at 200 Hz. It supports position control and force control. In position mode, the host sends actuator position targets. The firmware reads the PQ12 potentiometer feedback through the G4 ADC channels, converts the raw ADC readings into approximate actuator stroke position, and runs a PID loop for each controlled actuator. In force mode, the host sends force targets, and the controller uses the corresponding FSR readings from the C0 where force feedback exists.
+
+One design choice I like is that host commands are treated as targets, not direct motor outputs. The ROS side does not command motor duty cycle. It says what state it wants the hand to move toward, and the firmware decides how to drive the actuators based on feedback. That makes the firmware the boundary between high-level intent and physical hardware behaviour.
+
+The motor-command layer also intentionally uses meaningful driver states: move in, move out, brake, and coast. That made the control output easier to reason about than raw PWM percentages alone. It also gave the firmware safer behaviour during mode changes. For example, when switching between position and force control, the firmware waits for a fresh command before applying outputs instead of blindly reusing stale command data from the previous mode.
+
+Telemetry became just as important as control. During integration, it was not enough to watch the hand move and guess what was happening. We needed to see what the firmware thought was happening. The G4 sends position, force, and current data back to the host, which let us compare commanded positions against measured positions, check that FSRs responded to contact, and monitor motor-current behaviour during actuation.
+
+That observability was critical during ROS integration. The software could publish commands, the firmware could execute them, and the telemetry stream closed the loop for debugging. The final measured round-trip latency through the ROS-to-firmware-to-ROS path was about 89 ms, which was responsive enough for the teleoperation demo.
+
+The packet design was practical, but not perfect. Early in development, we chose COBS framing because we had not finalized exactly what the host packets would look like. COBS gave us a flexible and reliable way to frame variable packet contents over UART while the protocol was still moving. Then, as often happens, the temporary thing became the thing. The project timeline was short, everyone was stretched thin, and the protocol worked well enough for the demo, so it stayed.
+
+It is funny how tech debt can show up even in a short project. The packet structure is one of the first things I want to clean up when I have time again and physical access to the hand. At the moment, I have moved to the US and the hardware is still in Canada, so protocol cleanup is waiting until I can properly test changes on the real system.
+
+#### What worked and what I would improve
+
+Overall, the firmware architecture worked well for the MVP. The two-MCU split was manageable, Embassy tasks matched the structure of the system, the 200 Hz control loop was sufficient for the actuators, and the telemetry path gave us the visibility needed to debug the integrated hand.
+
+There are still several things I would improve in a next revision.
+
+The communication protocol should be hardened. The current packet structure was good enough for development and demonstration, but a more mature release should include stronger CRCs, sequence IDs, ACK/NACK behaviour, command timeouts, and explicit fault states. I would also revisit whether COBS is still necessary now that the actual packet structure is better understood.
+
+The current-sensing path should be used more actively. Right now, current feedback is mostly telemetry and future potential. A better controller could use it for overcurrent protection, stall detection, load estimation, and more intelligent grasp behaviour.
+
+I would also add a more formal calibration procedure. The firmware currently uses simple conversions from ADC counts to estimated actuator position or force. That was fine for an MVP, but a research platform should have per-actuator and per-sensor calibration so telemetry is more meaningful and repeatable across different builds of the hand.
+
+Even with those future improvements, the firmware reached the most important milestone: it turned a custom PCB, six actuators, ten force sensors, and a ROS command stream into a functioning robotic hand.
+
 ### Electrical
 
-The electrical design started from a simple requirement: the hand needed one compact board that could make the whole system usable. It had to drive the actuators, read position feedback, read tactile sensors, provide useful telemetry, communicate with a host computer, and physically fit inside the palm.
-
-During early development, breakout boards were used to validate individual circuits, evaluate component choices, and provide a flexible platform for firmware development in parallel with hardware design. These setups were never intended to represent the final architecture, but they were essential for de-risking key parts of the system before committing to a custom PCB.
+The electrical design started from a simple  requirement: the hand needed one compact board that made the whole system usable. It had to drive the actuators, read position feedback, read tactile sensors, provide telemetry, communicate with a host computer, and physically fit inside the palm.
 
 {{< columns >}}
 ![Front photo of PCBA labeled.](Front-PCBA-with-callouts.png "Front photo of PCBA labeled.")
@@ -133,193 +286,60 @@ During early development, breakout boards were used to validate individual circu
 ![Back photo of PCBA labeled.](Back-PCBA-with-callouts.png "Back photo of PCBA labeled.")
 {{< endcolumns >}}
 
-#### Architecture: two-MCU board
+#### You only get one shot -- Eminem
 
-The final architecture uses a two-MCU design that balances modularity with integration simplicity.
+The difficult part was that I had to one-shot the design. In a normal product cycle, you would expect at least one PCB revision after bring-up. For capstone, that was not realistic. The schedule was short, the mechanical design was still moving, firmware needed hardware to develop against, and PCB fabrication landed in the worst part of the calendar. Lunar New Year overlaps with some of the most important months of the capstone timeline, which makes overseas PCB fabrication and assembly timing even less forgiving. A board respin late in the term would not just have been inconvenient, it would have missed the window for integration entirely.
 
-The STM32G474 serves as the primary controller. It provides the peripheral set and compute headroom needed for motor control, ADC sampling, UART communication, and telemetry. It also includes a high-resolution timer peripheral, which is important for generating the number of PWM channels required by the motor drivers.
+That changed how I approached the design. I could not treat the custom PCB as the first time the circuits were tested. Before committing to the board, I used development hardware and breakout boards to validate as much as possible: STM32 Nucleo boards, DRV8876 motor-driver breakouts, Actuonix interface boards, and simple FSR test circuits. These setups were never meant to look like the final hand, but they let me check the important assumptions while the PCB was still being designed and while we were waiting on fabrication.
 
-The STM32C071 acts as a dedicated force-sensing controller, behaving almost like a smart ADC: it samples the force sensors, packs the readings, and streams them to the G4. This split works well because the FSR system is repetitive, independent, and easy to isolate, keeping the force acquisition path modular while allowing the main controller to focus on control and communication tasks. Early in development we were also unsure how well the FSR sensing would perform, so having a separate controller gave us a place to add filtering or signal processing if needed to improve data quality. Treating the C0 as a smart ADC also gave us flexibility to rework the sensing layer or swap in different sensor types if needed, and it opens the door for more advanced sensor fusion or filtering in future iterations.
+This also affected component selection. Wherever possible, I wanted parts that had development boards, breakout boards, example circuits, or at least a clear path for bench validation. This strategy was not just for convenience, but also risk management. If a part could not be prototyped before the PCB arrived, then choosing it meant accepting that the first integrated board would also be the first real test of that subsystem. For a one-shot board, that was a bad trade unless the part was simple enough to trust from the datasheet alone.
 
-This architecture reduces firmware complexity, simplifies board bring-up, and preserves clear subsystem separation. The G4 handles timing-sensitive control and communication, while the C0 handles force sensing.
+#### Embedded architecture and sensor choices
 
-#### Actuator feedback: using the sensors we already had
+The final architecture uses two MCUs instead. The STM32G474 acts as the primary controller, handling motor control, actuator position sensing, motor-current sensing, host communication, and telemetry. The STM32C071 acts as a dedicated force-sensing controller.
 
-The original concept considered external magnetic encoders for actuator position feedback. That would have provided a clean position measurement path, but it also would have added cost, routing complexity, and, most importantly, significant mechanical integration burden in terms of packaging constraints and precise alignment requirements, along with more things to debug.
+That split worked well because it separated the part of the system that was repetitive and sensor-heavy from the part that needed better timing and peripheral support. The G4 had the compute headroom, ADCs, communication peripherals, and timer resources needed for control. The C0 kept the force-sensing path isolated and gave us flexibility if the FSR data turned out to need more processing than expected.
 
-The final design instead used the built-in potentiometer feedback from the Actuonix PQ12P actuators. Those position signals are routed directly to ADC inputs on the STM32G474.
+The force-sensing design was intentionally simple. Each FSR is read through a voltage divider using a 10 kΩ fixed resistor, which provides greater sensitivity at lighter loads. Because the tactile system was intended to detect initial contact and changes in contact force rather than provide precise force measurements, this configuration prioritized responsiveness over measurement accuracy.
 
-This was a pragmatic decision. The project did not need high-resolution joint encoders to prove out the hand. What we needed was stable, good-enough actuator feedback for repeatable motion and closed-loop position control. Using the PQ12P feedback kept the electrical and mechanical systems much simpler while still meeting the needs of the prototype.
+FSRs are cheap, thin, easy to mount, and easy to read, but they are not precision load cells. More advanced tactile sensing would have been interesting, especially [Hall-effect-based](https://shadowrobot.com/sensors/) approaches or more mechanically integrated sensors, but that could easily become an entire project on its own. For BananaHand, FSRs were the right level of complexity. They were affordable, reproducible, and good enough for the MVP. The final testing supported that choice: the system detected fingertip activation around 16 g and palm activation around 10 g, which was sensitive enough for early contact detection during grasping.
 
-It also helped reduce the final unit cost. The final hand ended up below the original cost target by a large margin, and avoiding unnecessary sensing hardware was one of the reasons that was possible.
+The actuator choice also shaped the electrical design. We used Actuonix PQ12P linear actuators, which include built-in potentiometer feedback. Earlier in the project, we considered external magnetic encoders for position feedback. They would have provided a cleaner sensing path in theory, but they also would have added cost, routing complexity, mechanical alignment requirements, and another failure mode during integration.
 
-#### Motor driving and current visibility
+Using the actuator’s built-in potentiometer feedback was a practical and well-matched choice for this system. The PQ12P already provides a reliable internal position signal, which is sufficient for closed-loop control and repeatable actuation at the resolution required for the MVP. Rather than introducing an external encoder system with additional alignment, mounting constraints, and failure points, the design leveraged a sensing mechanism that was already co-located with the actuator’s motion.
 
-Each actuator is driven through a DRV8876 H-bridge motor driver. This part was chosen because it provided a good balance of simplicity, control flexibility, and useful feedback for a robotics application. The PWM-based interface was straightforward to integrate with the STM32G474, allowing each motor channel to be controlled using two PWM inputs without requiring a more complex motor-control IC or communication protocol.
+Routing the PQ12P feedback directly into ADC channels on the G4 kept the sensing path simple and robust while still giving the firmware the information it needs for stable position control. This approach reduced mechanical and electrical integration complexity, minimized board space usage, and improved overall system reliability by avoiding an additional subsystem that would have required its own calibration and validation effort.
 
-One of the key advantages of the DRV8876 is its support for multiple drive states, including forward, reverse, braking, and coasting. The ability to coast is particularly important in robotics, where allowing joints to move freely under load can reduce mechanical stress and enable smoother interactions during grasping and release. This flexibility also made it easier to implement safe behaviour during mode changes and integration testing.
+#### Motor drive, power, and interfaces
 
-The DRV8876 also exposes current-sense feedback, routed to ADC inputs on the STM32G474. For the MVP, this was primarily used for telemetry and observability, but it provides a clear path toward more advanced features in future revisions, such as stall detection, overcurrent protection, current-based load estimation, and more responsive grip control.
+For motor driving, I used DRV8876 H-bridge drivers because they were simple to integrate while still providing useful control features for the firmware. Each driver is controlled with two PWM inputs, which maps cleanly to the STM32G474 timer outputs and allows forward, reverse, braking, and coasting operation. The choice of the DRV8876 was primarily driven by its integrated current-sense feedback and support for coasting, with the current sense routed to ADC inputs on the G4 for telemetry and future use in stall detection, overcurrent protection, and improved grip control.
 
-One design choice I’m glad I made was including eight motor-driver circuits even though the final build only used six actuator channels. The original mechanical plan targeted eight degrees of actuation, but due to the complexity of the project and the limited timeline, we scaled back to a six-actuator MVP. Having those extra channels gave us flexibility while the mechanical design was still evolving. In a project like this, where the mechanical and embedded designs are developed in parallel, a small amount of electrical margin can prevent a board from becoming obsolete as requirements change.
+I also included eight motor-driver channels even though the final MVP used only six actuators. This additional capacity accounted for the fact that the mechanical design was still changing while the PCB was being developed and that the original design targeted a greater number of actuators. Because this was effectively a one-shot PCB, the small increase in electrical cost and board area was justified by the reduced risk of the mechanism outgrowing the available motor-driver capacity.
 
-#### Force sensing: simple analog front end, useful result
+The power architecture was designed to minimize complexity while still providing the protection and regulation required by the system. A single 12 V input supplies the actuators directly, while an onboard MPM3610 buck converter generates 3.3 V for the microcontrollers and supporting logic. The estimated system draw was approximately 21 W, corresponding to about 1.75 A from the 12 V source, and the input and 3.3 V rail were protected with resettable fuses selected around this expected operating range.
 
-The force-sensing system uses force-sensitive resistors in the fingertips and palm. Electrically, each FSR is read through a simple voltage divider. I used a 10 kΩ fixed resistor value because the goal was early contact detection rather than precise force measurement over a large calibrated range.
+The PCB had to accommodate several electrical functions within the compact, palm-shaped mechanical envelope. These included motor-current paths, low-level analogue sensor signals, UART communication, CAN and RS485 transceivers, two microcontrollers, debug headers, actuator connections, and FSR inputs. A four-layer stack-up made the required routing density practical while providing more consistent return paths for the mixed-signal circuitry. Although a two-layer design would have reduced manufacturing cost, the additional routing constraints and signal-integrity risk were not justified for a first-revision board of this density.
 
-That distinction mattered. FSRs are not precision load cells, and pretending otherwise would have made the design worse. For this hand, the first useful question was not “what exact force is being applied?” but “has the finger or palm made contact yet, and is the contact increasing?” A simple divider circuit was enough for that.
+UART served as the primary development interface because it was straightforward to debug and could connect directly to the ROS serial bridge. CAN and half-duplex RS485 transceivers were also included to support potential integration with robot arms, embedded controllers, and distributed systems where noise immunity and multi-node communication would be more important. These interfaces were not required for the initial demonstration, but their inclusion allowed the same hardware to support applications beyond a bench-top prototype.
 
-There was also a strong practicality argument behind this choice. FSRs are by far one of the cheapest and simplest tactile sensing options available, which aligned well with the project’s goal of being accessible and reproducible. More advanced approaches, like [Hall-effect-based sensing](https://shadowrobot.com/sensors/), would have been very interesting from a performance standpoint, but they introduce significant additional complexity across electrical design, mechanical integration, and firmware. Implementing that kind of system properly could easily become a full capstone project on its own.
+#### It works, with almost no mistakes
 
-The outcome matched the goal. In testing, the system detected fingertip activation around 16 g and palm activation around 10 g. Those values were sensitive enough for early contact detection and met the tactile-sensing needs of the MVP. The palm being slightly more sensitive also made practical sense during grasping, since larger objects often contact the palm before the fingertips fully close.
+The assembled PCBA was brought up through a staged validation process because it combined power conversion, mixed-signal sensing, two microcontrollers, motor drivers, and several communication interfaces. Testing began with visual inspection and power-to-ground resistance checks, followed by a current-limited first power-up and validation of the supply rails. The microcontrollers were then programmed through SWD before the PWM outputs, ADC inputs, FSR divider circuits, and inter-MCU UART link were tested independently. Integrated actuator control and telemetry testing were performed only after these lower-level functions had been verified.
 
-#### Power architecture
+The board completed bring-up without requiring any rework that affected its core operation. It powered up correctly, accepted firmware through the debug interfaces, drove the actuators, measured position feedback and force-sensor signals, transmitted telemetry, and fit within the available volume inside the hand.
 
-The power system was intentionally simple. The board takes a single 12 V input. The actuators use that 12 V rail directly, and an onboard MPM3610 buck converter generates 3.3 V for the logic circuitry.
+The first revision still contained several minor implementation issues. Some connector labels and channel conventions could have been more consistent, and one motor-channel mapping required additional care in firmware. These issues did not prevent the system from operating, but they identified clear improvements for a future revision of the schematic, silkscreen, and firmware interface.
 
-This avoided needing multiple external supplies and made the hand easier to integrate into a robot-arm or bench-test setup. The final calculated draw was about 21 W, or roughly 1.75 A from the 12 V source, so the board was designed around that power level with resettable fuse protection on both the 12 V input and 3.3 V logic rail.
+The completed board provided the electrical integration layer required to combine the mechanical hand, embedded firmware, and ROS software into a functioning prototype. Its value was therefore not limited to successful PCB bring-up; it enabled the major project subsystems to operate together as a complete robotic hand.
 
-The main tradeoff was packaging and routing. The PCB needed to carry motor current, low-level analog sensor signals, digital communication, and two MCUs in a compact palm-shaped outline. To make that manageable, I used a four-layer PCB stackup with dedicated ground and power structure. That made routing easier, gave cleaner return paths, and reduced the amount of compromise needed around the mixed-signal portions of the board.
+#### Improvements for the next revisionn
 
-#### Communication interfaces
+The biggest thing that worked was the level of pragmatism in the architecture. The design avoided
+The main thing I would improve in a second revision is polish and integration cleanliness. I would fix the connector labelling issues, clean up the channel conventions so the firmware needs fewer hardware-specific corrections, and revisit the connector placement after seeing how the board actually fits into the assembled hand.
 
-UART was the main interface used during development and testing because it was easy to bring up, easy to debug, and supported by the ROS serial bridge. However, I also included CAN and half-duplex RS485 hardware on the board.
+I would also make better use of the current-sense hardware. The signals are routed and available, but the MVP mainly used them for telemetry. A more mature version of the hand should use current feedback for protection and control: stall detection, overcurrent limits, grip-load estimation, and fault reporting.
 
-Those extra interfaces were not necessary for the first demo, but they were cheap insurance for future integration. UART is convenient on the bench, but CAN and RS485 are more realistic for many robot and industrial-style systems. Since the hand was intended to be an extensible open-source platform, exposing those interfaces made the board more useful beyond our exact MVP demo.
-
-#### Bring-up and what actually happened
-
-A large part of the electrical work was not just schematic capture and layout. It was making the board possible to bring up without chaos.
-
-Before committing to the integrated PCB, I validated the core functions with development hardware: STM32 Nucleo boards, DRV8876 breakout boards, Actuonix interface boards, and simple FSR circuits. That gave confidence in the major circuit choices before combining everything onto one board.
-
-Once the assembled PCBA arrived, I brought it up through a structured sequence of checks spanning basic electrical validation, power integrity, programming and debug access, peripheral functionality, sensor verification, inter-MCU communication, and finally full system integration with motors and telemetry.
-
-This staged process paid off. The board did not require rework-critical fixes, and the electrical system met the MVP needs: it powered the hand, drove the actuators, read position feedback, read force sensors, reported telemetry, and fit inside the mechanical design.
-
-There were still small revision-level issues. Some connector labelling and channel-mapping details were not as clean as they should have been, and one of the motor-channel conventions had to be handled carefully in firmware. But those issues did not block performance. They were the kind of first-revision hardware flaws that are annoying, documented, and very fixable in the next spin.
-
-The most important outcome was that the board worked as an integrated embedded system. It was not just a PCB that powered on; it became the hardware foundation that let the rest of the project function.
-
-### Firmware
-
-The firmware had to turn the board into a controllable robotic hand. That meant coordinating multiple data streams at once: host commands, actuator positions, motor currents, force readings from the second MCU, control-loop outputs, and telemetry back to the PC.
-
-I wrote a large portion of this firmware that used a in Rust using Embassy. The final design uses two firmware targets: one for the STM32G474 primary controller and one for the STM32C071 force-sensing controller.
-
-#### Why Rust and Embassy
-
-Rust was a good fit for this project because the firmware had a lot of stateful embedded logic: packet handling, shared sensor snapshots, motor-control state, and multiple concurrent tasks. The type system helped make the code more explicit, especially around hardware interfaces and shared data structures.
-
-Embassy gave us an async embedded framework that fit the structure of the problem. The firmware did not need one giant blocking loop that manually checked every peripheral. It needed several independent tasks: receive commands, send telemetry, read force data, sample ADCs, and run control. Embassy made that architecture much cleaner.
-
-The tradeoff was that some lower-level STM32G4 peripheral support was not available in the form we needed. That became most obvious with the HRTIM peripheral, which is why I ended up writing a custom HAL layer.
-
-#### Custom HRTIM HAL
-
-The most technically interesting firmware work I did was writing a custom HAL for the STM32G474 HRTIM peripheral.
-
-The hand needed many PWM outputs for the motor drivers. The STM32G474 has a high-resolution timer peripheral that is well suited to this kind of motor-control workload, but the Embassy HAL did not expose the HRTIM functionality we needed in a clean way at the time. The hardware capability was there, but the software abstraction was missing.
-
-So I wrote a small `no_std` HAL crate that exposed HRTIM subtimers as PWM-capable handles that could be used from the rest of the Embassy firmware.
-
-At a high level, the HAL handles:
-
-* enabling the HRTIM peripheral
-* configuring subtimers A through F
-* calculating period register values from the system clock, APB prescaler, HRTIM prescaler, and desired PWM frequency
-* setting up GPIO pins in the correct alternate-function mode
-* enabling individual HRTIM outputs
-* setting PWM duty cycle by percentage
-* returning typed PWM handles for each configured subtimer/channel pair
-
-The design uses Rust’s type system to represent which subtimers and channels have been configured. Instead of passing around loosely defined channel numbers, the firmware gets concrete PWM handles for the configured outputs. That made the board mapping code cleaner and reduced the chance of mixing up channels accidentally.
-
-In the final firmware, the HRTIM outputs are mapped directly to the actuator motor-driver inputs for most of the hand. TIM1 is also used for the thumb opposition channel, while the HRTIM subtimers drive the other actuator channels.
-
-This was a good example of embedded work sitting right between software and hardware. The PCB exposed the right timer-capable pins. The STM32G474 had the right peripheral. The firmware architecture needed clean PWM objects. The missing piece was a small abstraction layer that connected all three.
-
-#### Firmware partitioning between the G4 and C0
-
-The STM32C071 firmware is intentionally simple. It samples 10 FSR channels at 200 Hz, packs the 12-bit ADC readings into a compact packet, adds a checksum, and sends the result to the STM32G474 over UART.
-
-Keeping the C0 firmware narrow was a deliberate design choice. The C0 does not need to understand hand-level behaviour, control modes, or host commands. Its job is to provide a clean force-sensor stream. That makes it easier to test and easier to replace or revise later.
-
-The STM32G474 firmware handles the rest of the system. It receives commands from the host, receives force packets from the C0, samples actuator positions, samples motor currents, runs the control loop, updates the motor PWM outputs, and sends telemetry back to the PC.
-
-That split worked well because it matched the electrical architecture. The G4 had the peripherals and performance needed for real-time control, while the C0 removed a chunk of repetitive analog acquisition from the main controller.
-
-#### Task structure on the G4
-
-The G4 firmware is organized around concurrent Embassy tasks and a main control loop.
-
-Separate tasks handle:
-
-* host command reception over USART3
-* telemetry transmission over USART3
-* force packet reception from the C0 over USART2
-* actuator position sampling on ADC1
-* motor-current sampling on ADC2
-
-These tasks write their latest values into shared state. The control loop then reads snapshots of that state and computes motor outputs.
-
-This structure was important because different parts of the system operate at different rates and have different timing needs. Telemetry should not block command reception. ADC sampling should not block UART parsing. Force-packet reception should not interfere with motor control. Splitting these into tasks kept the code more modular and made integration failures easier to isolate.
-
-#### Control loop design
-
-The main control loop runs at 200 Hz. It supports two operating modes: position control and force control.
-
-In position mode, the host sends actuator position targets. The firmware reads the PQ12 position feedback through ADC channels, converts raw ADC values into approximate actuator stroke position, and runs a PID loop for each controlled actuator.
-
-In force mode, the host sends force targets. The firmware reads force data from the C0 and runs a PID loop using the corresponding FSR channel where force feedback is available. Not every actuator has a meaningful force channel, so the firmware explicitly handles those cases instead of pretending every motor can be force-controlled in the same way.
-
-One design choice I like is that commands are treated as targets, not direct motor outputs. The host does not tell the motor drivers what duty cycle to use. It tells the hand what state it wants, and the firmware decides how to drive the actuators based on feedback. That makes the firmware the correct boundary between high-level intent and hardware behaviour.
-
-The motor-command layer maps controller output into four meaningful driver states: move in, move out, brake, and coast. That abstraction made the control code easier to reason about and also gave us safer behaviour during mode changes. For example, when switching control modes, the firmware waits for a fresh command before applying outputs, rather than blindly reusing stale command data from the previous mode.
-
-#### Board mapping as a firmware boundary
-
-One firmware detail that became more useful than expected was the board-map layer. The physical PCB pinout, actuator ordering, ADC channel ordering, and motor-driver channel conventions are not the same thing as the logical hand model.
-
-The firmware separates those concerns. The control code thinks in terms of ring, pinky, thumb flexion, index, middle, and thumb opposition. The board-map code handles which physical pins, ADC channels, and PWM outputs correspond to those logical channels.
-
-That mattered because real hardware is never perfectly clean on revision one. When a channel convention or connector label is not ideal, the rest of the firmware should not need to care. The board-map layer acts as the translation boundary between the physical PCB and the logical hand.
-
-#### Communication and packet design
-
-The firmware uses UART for both host communication and inter-MCU force-sensor communication.
-
-For host communication, the current system uses COBS framing with checksummed payloads. That gave the ROS serial bridge a simple way to send position and force commands to the hand and receive position, force, and current telemetry back.
-
-For force sensing, the C0 sends compact fixed-size packets to the G4. Each packet contains 10 force readings, each represented as a 12-bit ADC value. The shared `common` firmware crate defines the packet layout, sensor ordering, packing logic, parsing logic, and checksum behaviour. This avoided duplicating packet definitions between the C0 producer and G4 consumer.
-
-This shared packet code was important because firmware bugs at communication boundaries are easy to create and annoying to debug. If the sender and receiver disagree about byte order, sensor ordering, packet length, or checksum logic, the system can fail in ways that look like sensor noise or hardware faults. Putting the protocol definition in a shared crate reduced that risk.
-
-#### Telemetry and observability
-
-Telemetry was one of the most important parts of the firmware, especially during integration. The hand returns position, force, and current data to the host, where it can be visualized and logged.
-
-This made debugging much easier. Instead of guessing whether the hand was responding correctly, we could see what the firmware thought was happening. We could compare commanded positions to measured positions, check whether FSR values changed on contact, and monitor motor-current behaviour during motion.
-
-That observability was essential for integration with the ROS stack. The high-level software could publish commands, the firmware could execute them, and the returned telemetry let us verify the full loop rather than only watching the physical hand move.
-
-The final measured round-trip latency through the ROS-to-firmware-to-ROS path was about 89 ms. For our teleoperation demo, that was responsive enough to feel usable and stable.
-
-#### What worked and what I would improve
-
-The firmware architecture worked well for the MVP. The two-MCU split was manageable, Embassy tasks mapped naturally to the system structure, the 200 Hz control loop was sufficient for the actuators, and the telemetry path gave us the visibility needed to debug the integrated hand.
-
-The custom HRTIM HAL also turned out to be one of the highest-leverage pieces of firmware. It let us use the STM32G474 hardware the way the board required, while keeping the rest of the firmware relatively clean.
-
-There are still things I would improve in a next revision.
-
-The communication protocol should be hardened. The current packet structure was good enough for development and demonstration, but a more mature release should include stronger CRCs, sequence IDs, ACK/NACK behaviour, command timeouts, and explicit fault states.
-
-The current-sensing path should also be used more actively. Right now, it is mostly telemetry and future potential. A better controller could use current feedback for overcurrent protection, stall detection, and more intelligent grasp behaviour.
-
-Finally, I would add a more formal calibration procedure. The firmware currently uses simple conversions from ADC counts to position or force estimates. For a research platform, per-actuator and per-sensor calibration would make the returned telemetry more meaningful and would improve repeatability across different builds of the hand.
-
-Even with those future improvements, the firmware reached the most important milestone: it turned a custom PCB, six actuators, ten force sensors, and a ROS command stream into a functioning robotic hand.
+Finally, I would revisit the tactile sensing architecture. The simple FSR divider approach was the right MVP decision, but future versions could justify more advanced sensing if the goal shifts from contact detection to richer manipulation feedback. The important thing is that the first version gave us a working baseline without turning sensing into a separate research project.
 
 ## Closing Thoughts
 
@@ -331,4 +351,4 @@ It was also my first serious contribution to an open-source robotics platform. T
 
 Showing the hand at symposium was a lot of fun. People immediately understood what it was trying to do, and the open-source angle made the project feel larger than a one-off capstone demo. The best outcome would be for BananaHand to become a launch point for future student teams, researchers, and hobbyists working on dexterous manipulation.
 
-Huge thanks to my teammates, mentors, sponsors, and everyone who helped us turn this from a rough idea into a working hand.
+Huge thanks to my teammates, mentors, sponsors, and everyone who helped us turn this from a rough idea into a working hand :yellow_heart:
