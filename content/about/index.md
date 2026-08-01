@@ -32,6 +32,9 @@ In my free time I like to play volleyball, climb, drink a good coffee, spend tim
     { src: "/about/gallery_me/07_redlight.jpeg", weight: 2 },
     { src: "/about/gallery_me/08_hammock.jpg", weight: 2 },
     { src: "/about/gallery_me/09_yosem_selfie.jpg", weight: 2 },
+    { src: "/about/gallery_me/10_flower-selfie.jpeg", weight: 2 },
+    { src: "/about/gallery_me/11_on-a-horse.jpeg", weight: 2 },
+    { src: "/about/gallery_me/12_shanghai-selfie.jpeg", weight: 2 },
   ];
 
   // Helper: weighted random choice
