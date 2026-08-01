@@ -1,7 +1,6 @@
-Hi I'm Simon :wave:, a senior studying *Mechatronics* @ UWaterloo.
-I like writing firmware (in rust :crab:) and designing PCBs for robots :robot: and green-tech 🌳.
+Hi I'm Simon :wave:, a Mechatronics grad from UWaterloo who likes writing firmware (in rust :crab:) and designing PCBs for robots :robot: and green-tech 🌳.
 
-I'm currently working on an [Open-Source humanoid hand](https://github.com/bananaHand-project/bananaHand) 🦾
+Currently @ [Fourier](https://fourier.earth/) wearing many hats and building [many things](projects) on the side.
 
 ### Featured Projects
 
