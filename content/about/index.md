@@ -5,7 +5,7 @@ description: "Learn a little bit more about who I am."
 
 {{< columns >}}
 
-Hi I'm Simon, a senior studying Mechatronics Engineering at the University of Waterloo.
+Hi I'm Simon, I studied Mechatronics Engineering at the University of Waterloo.
 
 I love working with and designing embedded systems, both the firmware and hardware.  
 
