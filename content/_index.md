@@ -5,6 +5,6 @@ I'm currently working on an [Open-Source humanoid hand](https://github.com/banan
 
 ### Featured Projects
 
-{{< article link="/projects/lis3dh_driver/" showSummary=false compactSummary=true >}}
+{{< article link="/projects/banana_hand/" showSummary=false compactSummary=true >}}
 <br>
 {{< article link="/projects/mimiic/" showSummary=false compactSummary=true >}}

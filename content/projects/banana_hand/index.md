@@ -5,7 +5,7 @@ type: 'project'
 
 tags: ["Rust", "KiCAD", "Robotics", "Embedded"]
 
-weight: 5
+weight: 1
 
 summary: "An open-source humanoid hand that combines proportional design, dexterity, tactile sensing, and affordability."
 description: "An open-source humanoid hand that combines proportional design, dexterity, tactile sensing, and affordability."

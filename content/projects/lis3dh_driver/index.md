@@ -7,7 +7,7 @@ tags: ["Rust", "Embedded"]
 
 summary: "Using the type-state design pattern with Rust's compiler to enforce proper hardware configuration."
 description: "How can we use the type-state design pattern in Rust to help the compiler check hardware configuration."
-weight: 1
+weight: 3
 ---
 ## TL;DR
 
